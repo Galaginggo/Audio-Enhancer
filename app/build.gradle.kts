@@ -5,11 +5,7 @@ plugins {
 
 android {
     namespace = "com.example.voiceenhancer"
-    compileSdk {
-        version = release(36) {
-            minorApiLevel = 1
-        }
-    }
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.voiceenhancer"
@@ -36,6 +32,7 @@ android {
     }
     buildFeatures {
         compose = true
+        viewBinding = true
     }
 }
 
@@ -49,6 +46,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.cardview:cardview:1.0.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.2.0")
     implementation("com.github.wendykierp:JTransforms:3.1")
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
