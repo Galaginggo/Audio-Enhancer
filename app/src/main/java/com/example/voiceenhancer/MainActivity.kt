@@ -26,6 +26,7 @@ import android.os.Handler
 import android.os.Looper
 import android.media.MediaPlayer
 import android.graphics.Color
+import android.content.Intent
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -38,6 +39,9 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var isRecording = false
+    
+    @Volatile
+    private var isPaused = false
 
     @Volatile
     private var isEnhancementEnabled = true
@@ -55,17 +59,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardRecord: CardView
     private lateinit var storageText: TextView
     private lateinit var waveformView: WaveformView
+    private lateinit var storageCard: CardView
+    private lateinit var cardPause: CardView
+    private lateinit var imgPause: ImageView
 
     private var startTime = 0L
+    private var pausedTime = 0L
     private val timerHandler = Handler(Looper.getMainLooper())
     private val timerRunnable = object : Runnable {
         override fun run() {
-            val millis = System.currentTimeMillis() - startTime
-            val seconds = (millis / 1000).toInt()
-            val hours = seconds / 3600
-            val minutes = (seconds % 3600) / 60
-            val secs = seconds % 60
-            timerText.text = String.format(Locale.getDefault(), "%02dh %02dm %02ds", hours, minutes, secs)
+            if (!isPaused) {
+                val millis = System.currentTimeMillis() - startTime
+                val seconds = (millis / 1000).toInt()
+                val hours = seconds / 3600
+                val minutes = (seconds % 3600) / 60
+                val secs = seconds % 60
+                timerText.text = String.format(Locale.getDefault(), "%02dh %02dm %02ds", hours, minutes, secs)
+            }
             timerHandler.postDelayed(this, 500)
         }
     }
@@ -81,15 +91,17 @@ class MainActivity : AppCompatActivity() {
         cardRecord = findViewById(R.id.cardRecord)
         storageText = findViewById(R.id.storageText)
         waveformView = findViewById(R.id.waveformView)
+        storageCard = findViewById(R.id.storageCard)
+        cardPause = findViewById(R.id.cardPause)
+        imgPause = findViewById(R.id.imgPause)
 
         updateStorageInfo()
         
-        // Initial state for Enhancement UI
         cardEnhance.setCardBackgroundColor(Color.parseColor("#E0E0E0"))
         imgMagicWand.setColorFilter(Color.parseColor("#6200EE"))
-        
-        // Initial state for Record Button UI (Red Circle for Record)
         imgRecord.setImageResource(R.drawable.ic_record)
+        imgPause.setImageResource(R.drawable.ic_pause)
+        imgPause.alpha = 0.3f // Disabled at start
 
         cardEnhance.setOnClickListener {
             isEnhancementEnabled = !isEnhancementEnabled
@@ -118,6 +130,30 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        cardPause.setOnClickListener {
+            if (isRecording) {
+                togglePause()
+            }
+        }
+
+        storageCard.setOnClickListener {
+            val intent = Intent(this, RecordingsActivity::class.java)
+            startActivity(intent)
+        }
+    }
+
+    private fun togglePause() {
+        isPaused = !isPaused
+        if (isPaused) {
+            pausedTime = System.currentTimeMillis()
+            imgPause.setImageResource(R.drawable.ic_play)
+            Toast.makeText(this, "Recording Paused", Toast.LENGTH_SHORT).show()
+        } else {
+            startTime += (System.currentTimeMillis() - pausedTime)
+            imgPause.setImageResource(R.drawable.ic_pause)
+            Toast.makeText(this, "Recording Resumed", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun checkPermissionAndStart() {
@@ -126,27 +162,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         startRecording()
-    }
-
-    private fun playLastRecording() {
-        if (!::wavPath.isInitialized || !File(wavPath).exists()) return
-        
-        mediaPlayer = MediaPlayer().apply {
-            try {
-                setDataSource(wavPath)
-                prepare()
-                start()
-                imgRecord.setImageResource(R.drawable.ic_stop) // Square to stop playback
-                Toast.makeText(this@MainActivity, "Playing Recording", Toast.LENGTH_SHORT).show()
-                setOnCompletionListener {
-                    imgRecord.setImageResource(R.drawable.ic_record)
-                    release()
-                    mediaPlayer = null
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
     }
 
     private fun updateStorageInfo() {
@@ -161,7 +176,6 @@ class MainActivity : AppCompatActivity() {
         if (isRecording) return
         waveformView.clear()
         
-        // Stop any playing audio before recording
         mediaPlayer?.stop()
         mediaPlayer?.release()
         mediaPlayer = null
@@ -181,7 +195,10 @@ class MainActivity : AppCompatActivity() {
 
         audioRecord?.startRecording()
         isRecording = true
-        imgRecord.setImageResource(R.drawable.ic_stop) // Red Square while recording
+        isPaused = false
+        imgRecord.setImageResource(R.drawable.ic_stop)
+        imgPause.setImageResource(R.drawable.ic_pause)
+        imgPause.alpha = 1.0f
         
         startTime = System.currentTimeMillis()
         timerHandler.post(timerRunnable)
@@ -201,8 +218,13 @@ class MainActivity : AppCompatActivity() {
         try {
             FileOutputStream(file).buffered().use { os ->
                 while (isRecording) {
+                    if (isPaused) {
+                        Thread.sleep(100)
+                        continue
+                    }
+                    
                     var totalRead = 0
-                    while (totalRead < fftSize && isRecording) {
+                    while (totalRead < fftSize && isRecording && !isPaused) {
                         val read = audioRecord?.read(shorts, totalRead, fftSize - totalRead) ?: 0
                         if (read <= 0) break
                         totalRead += read
@@ -265,6 +287,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopRecording() {
         isRecording = false
+        isPaused = false
         timerHandler.removeCallbacks(timerRunnable)
 
         audioRecord?.apply {
@@ -279,7 +302,9 @@ class MainActivity : AppCompatActivity() {
             convertPcmToWav(filePath, wavPath, sampleRate)
             runOnUiThread {
                 updateStorageInfo()
-                imgRecord.setImageResource(R.drawable.ic_record) // Reset to Record Circle
+                imgRecord.setImageResource(R.drawable.ic_record)
+                imgPause.setImageResource(R.drawable.ic_pause)
+                imgPause.alpha = 0.3f
                 Toast.makeText(this, "Saved: ${wavPath.substringAfterLast("/")}", Toast.LENGTH_SHORT).show()
             }
         }.start()
